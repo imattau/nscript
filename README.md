@@ -113,8 +113,8 @@ explains exactly which, and [`ROADMAP.md`](ROADMAP.md) lists what comes next.
   scoping, decisions, and browser session ABI.
 - [`docs/NCC.md`](docs/NCC.md): publishing all four NCC-00 event kinds from a
   repository with `nscript ncc`.
-- [`docs/NGIT-MIRROR.md`](docs/NGIT-MIRROR.md): one-way GitHub-to-ngit mirror
-  workflow and setup requirements.
+- [`docs/NGIT-MIRROR.md`](docs/NGIT-MIRROR.md): GitHub-to-ngit push mirror and
+  hourly ngit-to-GitHub pull workflow, with setup requirements.
 - [`docs/NCC-INTEGRATION-IDEAS.md`](docs/NCC-INTEGRATION-IDEAS.md): proposed
   architecture and feasibility for NScript with NCC, napplets, nsites, and
   Nostr application hosts.

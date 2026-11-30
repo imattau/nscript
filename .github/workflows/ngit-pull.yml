@@ -1,0 +1,126 @@
+name: Pull from ngit
+
+# If commits were pushed to the repository's ngit mirror, merge them into the
+# default branch through a pull request. The mirror is a plain git server
+# (GRASP), so reading it needs no key, no ngit install and no secret.
+#
+# The other direction is .github/workflows/ngit-sync.yml. See
+# docs/NGIT-MIRROR.md.
+
+on:
+  schedule:
+    # Hourly, a few minutes off the hour to avoid the busiest slot.
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ngit-pull
+  cancel-in-progress: false
+
+env:
+  # The repository's GRASP-hosted copy. Override with the repository variable
+  # NGIT_REPOSITORY_URL if the repository moves or the host changes.
+  NGIT_URL: ${{ vars.NGIT_REPOSITORY_URL || 'https://relay.ngit.dev/npub1khf5amw8mrupe649a5mhkk3d2d8wjj06urz6kwawpftk4f68tjlstdmd3q/nscript.git' }}
+  PULL_BRANCH: ngit-pull
+
+jobs:
+  pull:
+    name: Merge ngit commits through a pull request
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          # Full history: the merge needs the common ancestor.
+          fetch-depth: 0
+
+      - name: Look for new commits on ngit
+        id: look
+        run: |
+          set -euo pipefail
+          branch="${{ github.event.repository.default_branch }}"
+
+          if ! git fetch --no-tags "$NGIT_URL" "+refs/heads/*:refs/remotes/ngit/*"; then
+            echo "::warning::Could not read the ngit copy at $NGIT_URL"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          tip="refs/remotes/ngit/$branch"
+          if ! git rev-parse --verify --quiet "$tip" >/dev/null; then
+            echo "ngit has no '$branch' branch; nothing to pull"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if git merge-base --is-ancestor "$tip" HEAD; then
+            echo "Already up to date with ngit"
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          count=$(git rev-list --count "HEAD..$tip")
+          echo "ngit is ahead by $count commit(s)"
+          git log --oneline "HEAD..$tip" | sed 's/^/  /'
+          {
+            echo "skip=0"
+            echo "count=$count"
+            echo "summary<<EOF"
+            git log --pretty='- %h %s' "HEAD..$tip"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Merge on a branch
+        if: steps.look.outputs.skip == '0'
+        run: |
+          set -euo pipefail
+          branch="${{ github.event.repository.default_branch }}"
+
+          git config user.name "nscript ngit pull"
+          git config user.email "noreply@github.com"
+
+          git switch -c "$PULL_BRANCH"
+          if ! git merge --no-edit "refs/remotes/ngit/$branch"; then
+            git merge --abort || true
+            echo "::error::The ngit and GitHub histories conflict; nothing was pushed. Resolve it locally with: git fetch '$NGIT_URL' '$branch' && git merge FETCH_HEAD"
+            exit 1
+          fi
+          # force-with-lease so a retried run can replace its own leftover branch.
+          git push --force-with-lease -u origin "$PULL_BRANCH"
+
+      - name: Open and merge the pull request
+        if: steps.look.outputs.skip == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base="${{ github.event.repository.default_branch }}"
+
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$PULL_BRANCH" \
+                 --state open --json number -q '.[0].number // empty')
+          if [ -z "$pr" ]; then
+            pr=$(gh pr create --repo "$GITHUB_REPOSITORY" --base "$base" --head "$PULL_BRANCH" \
+              --title "Pull ${{ steps.look.outputs.count }} commit(s) from ngit" \
+              --body "${{ steps.look.outputs.summary }}" | tail -n 1)
+            echo "opened $pr"
+          fi
+
+          # GitHub computes mergeability a few seconds after the PR opens.
+          for _ in 1 2 3 4 5 6; do
+            state=$(gh pr view "$pr" --repo "$GITHUB_REPOSITORY" --json mergeable -q .mergeable)
+            [ "$state" != "UNKNOWN" ] && break
+            sleep 5
+          done
+
+          # A merge commit keeps the ngit tip as an ancestor, so the next run is
+          # a no-op instead of a re-merge. If branch protection or required
+          # checks hold it, leave the PR open (auto-merge when the repository
+          # allows it).
+          gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --merge --delete-branch \
+            || gh pr merge "$pr" --repo "$GITHUB_REPOSITORY" --merge --auto --delete-branch \
+            || { echo "::error::Could not merge $pr; merge it with a merge commit by hand."; exit 1; }
