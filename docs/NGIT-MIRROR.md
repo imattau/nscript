@@ -1,18 +1,38 @@
 # ngit mirror
 
-The `Nostr mirror` GitHub Actions workflow keeps the public ngit / NIP-34
-repository aligned with the GitHub repository:
+The `Nostr mirror` and `Pull from ngit` GitHub Actions workflows keep the
+public ngit / NIP-34 repository aligned with the GitHub repository:
 
 - Mirror: [`nostr://npub1khf5amw8mrupe649a5mhkk3d2d8wjj06urz6kwawpftk4f68tjlstdmd3q/relay.ngit.dev/nscript`](https://gitworkshop.dev/npub1khf5amw8mrupe649a5mhkk3d2d8wjj06urz6kwawpftk4f68tjlstdmd3q/relay.ngit.dev/nscript)
 - Branch: `main`
 - Tags: version tags matching `v*`
-- Triggers: pushes to `main`, `v*` tags, and manual dispatch
-- Direction: GitHub to ngit; do not make independent changes on the mirror
+- Triggers: pushes to `main`, `v*` tags, and manual dispatch for the push mirror;
+  hourly and manual dispatch for the pull workflow
+- Direction: GitHub to ngit on push; ngit to GitHub hourly through a pull request
 
 On each run, the workflow fetches the current GitHub `main`, pushes that commit
 to ngit, pushes tags, and verifies that the ngit `main` ref matches the GitHub
 commit. A tag-triggered run also mirrors the current `main` head, so it cannot
 leave the branch behind the release tag's commit.
+
+## Pulling changes back
+
+`.github/workflows/ngit-pull.yml` runs hourly and on demand. It fetches the
+GRASP-hosted copy at
+`https://relay.ngit.dev/npub1khf5amw8mrupe649a5mhkk3d2d8wjj06urz6kwawpftk4f68tjlstdmd3q/nscript.git`
+and, if that has commits `main` does not, merges them on the `ngit-pull` branch,
+opens a pull request and merges it with a merge commit. A conflicting merge
+fails the run without pushing anything; resolve it locally:
+
+```bash
+git fetch https://relay.ngit.dev/npub1khf5amw8mrupe649a5mhkk3d2d8wjj06urz6kwawpftk4f68tjlstdmd3q/nscript.git main
+git merge FETCH_HEAD
+```
+
+No secret is needed: the mirror is a plain git server, so reading it needs no
+key and no `ngit` install. Set the repository variable `NGIT_REPOSITORY_URL` if
+the repository moves. If branch protection blocks the bot's merge, the pull
+request stays open for a maintainer.
 
 ## Required setup
 
@@ -45,8 +65,9 @@ status events. The two roles are complementary: `ngit` owns the transport,
 
 ## Source of truth
 
-GitHub is the publishing source for this workflow. Do not edit the ngit copy
-independently. If refs diverge or the ngit repository already has an unrelated
-history, stop and reconcile it deliberately before enabling pushes; the mirror
+GitHub remains the publishing source. Small commits made on the ngit copy are
+merged back through the pull workflow, but larger work should still land on
+GitHub first. If refs diverge or the ngit repository has an unrelated history,
+stop and reconcile it deliberately before enabling either workflow; the mirror
 job does not force-push or rewrite history. Releases are still built and
 published by [the release workflow](../.github/workflows/release.yml).
